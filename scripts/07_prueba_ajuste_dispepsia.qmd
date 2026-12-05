@@ -1,0 +1,125 @@
+---
+title: "Pruebas de bondad de ajuste"
+subtitle: "Síntomas dispépticos en estudiantes universitarios"
+lang: es
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Objetivo
+
+Evaluar si las variables numéricas de la base siguen una distribución normal (prueba de **Shapiro-Wilk**) y si las proporciones observadas coinciden con las esperadas (prueba de **chi-cuadrado de bondad de ajuste**). El resultado decide si en los análisis posteriores se usan pruebas paramétricas o no paramétricas.
+
+**Criterio de decisión:** nivel de significancia de 0.05. Con p ≥ 0.05 no se rechaza la normalidad; con p < 0.05 se rechaza.
+
+## Paquetes y datos
+
+```{r}
+library(rio)
+library(here)
+
+datos <- import(here("data", "data_sintomas_dispepticos_completo.csv"))
+nrow(datos)   # 500 estudiantes
+```
+
+## 1. Normalidad de las variables numéricas (Shapiro-Wilk)
+
+**Hipótesis.** H₀: la variable sigue una distribución normal. H₁: la variable no sigue una distribución normal.
+
+```{r}
+variables <- c(
+  "Edad (años)"                  = "SD_Edad",
+  "IMC (kg/m²)"                  = "AN_IMC",
+  "Horas de sueño"               = "EV_Horas_Sueno",
+  "Tiempo para comer (min)"      = "HA_Tiempo_Comer_min",
+  "Tazas con cafeína por día"    = "CA_Tazas_Cafeina_Dia",
+  "Número de síntomas"           = "SX_Numero_Sintomas",
+  "Puntaje de síntomas centrales" = "SX_Puntaje_Sintomas_Centrales"
+)
+
+resultado <- t(sapply(variables, function(v) {
+  s <- shapiro.test(datos[[v]])
+  c(W = unname(s$statistic), p = s$p.value)
+}))
+
+tabla_sw <- data.frame(
+  Variable = names(variables),
+  W = round(resultado[, "W"], 4),
+  p = ifelse(resultado[, "p"] < 0.001, "< 0.001", sprintf("%.3f", resultado[, "p"])),
+  Conclusion = ifelse(resultado[, "p"] >= 0.05, "Normal", "No normal"),
+  row.names = NULL
+)
+knitr::kable(tabla_sw, align = "lccc")
+```
+
+**Interpretación.** El tiempo para comer sigue una distribución normal (p = 0.192). La edad, el IMC, las horas de sueño, las tazas con cafeína, el número de síntomas y el puntaje de síntomas centrales no son normales (p < 0.001).
+
+### Verificación gráfica
+
+```{r}
+#| fig-width: 9
+#| fig-height: 4
+par(mfrow = c(1, 2))
+hist(datos$HA_Tiempo_Comer_min, main = "Tiempo para comer",
+     xlab = "Minutos", col = "#2E6F95", border = "white")
+qqnorm(datos$HA_Tiempo_Comer_min, main = "Q-Q: tiempo para comer")
+qqline(datos$HA_Tiempo_Comer_min, col = "#E07A5F", lwd = 2)
+
+hist(datos$EV_Horas_Sueno, main = "Horas de sueño",
+     xlab = "Horas", col = "#2E6F95", border = "white")
+qqnorm(datos$EV_Horas_Sueno, main = "Q-Q: horas de sueño")
+qqline(datos$EV_Horas_Sueno, col = "#E07A5F", lwd = 2)
+```
+
+**Consecuencia para el análisis.** Solo el tiempo para comer permite usar pruebas paramétricas (prueba t y ANOVA). Para las demás variables se usan Wilcoxon y Kruskal-Wallis, y la correlación de Spearman como medida principal.
+
+## 2. Chi-cuadrado de bondad de ajuste
+
+### 2.1 Prevalencia de síntomas centrales semanales frente a una referencia
+
+**Hipótesis.** H₀: la proporción de estudiantes con síntomas semanales es 30 %. H₁: la proporción es distinta de 30 %.
+
+```{r}
+obs <- table(factor(datos$SX_Resultado_Sintomas_Centrales_Semanales,
+                    levels = c("Sí", "No")))
+obs
+prop.table(obs)
+
+chisq.test(x = obs, p = c(0.30, 0.70))
+```
+
+**Interpretación.** La prevalencia observada (33.6 %; 168 de 500) no difiere de la referencia ilustrativa de 30 % (chi-cuadrado = 3.09; gl = 1; p = 0.079). No se rechaza H₀.
+
+### 2.2 Distribución por género frente a una proporción igual
+
+**Hipótesis.** H₀: hay la misma proporción de mujeres y varones (50 % y 50 %). H₁: las proporciones son distintas.
+
+```{r}
+gen <- table(factor(datos$SD_Genero, levels = c("Femenino", "Masculino")))
+gen
+prop.table(gen)
+
+chisq.test(x = gen, p = c(0.5, 0.5))
+```
+
+**Interpretación.** La muestra tiene 57.6 % de mujeres y 42.4 % de varones, y la distribución difiere de una proporción igual (chi-cuadrado = 11.55; gl = 1; p < 0.001). Se rechaza H₀. Conviene tenerlo presente al comparar grupos por género.
+
+## Resumen
+
+| Prueba | Variable | Resultado | Valor p | Decisión |
+|---|---|---|---|---|
+| Shapiro-Wilk | Tiempo para comer | Normal | 0.192 | Pruebas paramétricas |
+| Shapiro-Wilk | Horas de sueño | No normal | < 0.001 | Pruebas no paramétricas |
+| Shapiro-Wilk | Edad, IMC, tazas con cafeína, número de síntomas y puntaje de síntomas | No normales | < 0.001 | Pruebas no paramétricas |
+| Chi-cuadrado de bondad de ajuste | Síntomas semanales frente a 30 % | 33.6 % observado | 0.079 | No difiere de la referencia |
+| Chi-cuadrado de bondad de ajuste | Género frente a 50 % y 50 % | 57.6 % de mujeres | < 0.001 | Difiere de la proporción igual |
+
+::: {.callout-note}
+La prevalencia de referencia del 30 % es ilustrativa. En un estudio real debe tomarse de una investigación previa en población similar. Con 500 observaciones, la prueba de Shapiro-Wilk detecta incluso desviaciones pequeñas de la normalidad, por lo que conviene apoyarla con los gráficos.
+:::

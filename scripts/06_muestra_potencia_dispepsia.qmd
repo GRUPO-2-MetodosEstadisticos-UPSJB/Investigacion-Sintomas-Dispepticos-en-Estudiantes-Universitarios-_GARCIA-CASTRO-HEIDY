@@ -1,0 +1,139 @@
+---
+title: "Tamaño de muestra y poder estadístico"
+subtitle: "Síntomas dispépticos en estudiantes universitarios"
+lang: es
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Objetivo
+
+Calcular el tamaño de muestra y el poder estadístico necesarios para replicar con datos reales el estudio sobre síntomas dispépticos en estudiantes universitarios. Los parámetros de partida (prevalencia, razón de odds, medias y desviación estándar) se toman de la base simulada de 500 estudiantes.
+
+## Paquetes y datos
+
+```{r}
+library(rio)
+library(here)
+library(epiR)
+
+datos <- import(here("data", "data_sintomas_dispepticos_completo.csv"))
+dim(datos)   # 500 filas y 80 columnas
+```
+
+## Preparación de variables
+
+```{r}
+# Desenlace: síntomas centrales al menos una vez por semana
+datos$semanal <- datos$SX_Resultado_Sintomas_Centrales_Semanales == "Sí"
+
+# Exposición 1: cena tardía frecuente (5 o más veces por semana)
+datos$cena_frecuente <- datos$HA_Cena_Tardia %in%
+  c("5 a 6 veces por semana", "Diariamente")
+
+# Exposición 2: estrés alto o muy alto
+datos$estres_alto <- datos$EV_Estres %in% c("Alto", "Muy alto")
+
+table(datos$semanal)
+prop.table(table(datos$semanal))
+```
+
+## 1. Tamaño de muestra para estimar una prevalencia
+
+Se estima la prevalencia de síntomas centrales semanales con un muestreo aleatorio simple, con un error relativo de 20 % y un nivel de confianza de 95 %.
+
+```{r}
+prev <- mean(datos$semanal)
+prev
+
+epi.sssimpleestb(N = NA, Py = prev, epsilon = 0.20, error = "relative",
+                 se = 1, sp = 1, nfractional = FALSE, conf.level = 0.95)
+```
+
+**Interpretación.** Con una prevalencia de 33.6 % y un error relativo de 20 %, se necesitan aproximadamente 190 estudiantes.
+
+## 2. Tamaño de muestra en casos y controles
+
+Se considera como **caso** al estudiante con síntomas centrales semanales y como **control** al que no los tiene. La exposición es la cena tardía frecuente.
+
+```{r}
+tabla <- table(cena_frecuente = datos$cena_frecuente, semanal = datos$semanal)
+tabla
+
+# Razón de odds observada
+OR <- (tabla["TRUE", "TRUE"] * tabla["FALSE", "FALSE"]) /
+      (tabla["TRUE", "FALSE"] * tabla["FALSE", "TRUE"])
+OR
+
+# Exposición entre los controles
+p0 <- mean(datos$cena_frecuente[!datos$semanal])
+p0
+```
+
+### 2.1 Tamaño de muestra para 80 % de poder
+
+```{r}
+epi.sscc(OR = OR, p0 = p0, n = NA, power = 0.80, r = 1,
+         rho = 0, design = 1, sided.test = 2, conf.level = 0.95,
+         method = "unmatched", fleiss = FALSE)
+```
+
+**Interpretación.** Para detectar un OR cercano a 2.08, con una exposición de 26.5 % en los controles, 80 % de poder y 95 % de confianza, se necesitan alrededor de 130 casos y 130 controles (el valor exacto lo muestra la salida de `epiR`).
+
+### 2.2 Poder estadístico con muestras fijas
+
+```{r}
+# 100 casos y 100 controles (n total = 200)
+epi.sscc(OR = OR, p0 = p0, n = 200, power = NA, r = 1,
+         rho = 0, design = 1, sided.test = 2, conf.level = 0.95,
+         method = "unmatched", fleiss = FALSE)
+
+# 168 casos y 168 controles (n total = 336)
+epi.sscc(OR = OR, p0 = p0, n = 336, power = NA, r = 1,
+         rho = 0, design = 1, sided.test = 2, conf.level = 0.95,
+         method = "unmatched", fleiss = FALSE)
+```
+
+**Interpretación.** Con 100 casos y 100 controles el poder sería de aproximadamente 68 %, por debajo del 80 % deseado. Con 168 casos y 168 controles subiría a cerca de 89 %.
+
+## 3. Tamaño de muestra para comparar medias
+
+Se compara el promedio de horas de sueño entre estudiantes con estrés alto o muy alto y el resto.
+
+```{r}
+medias <- tapply(datos$EV_Horas_Sueno, datos$estres_alto, mean)
+dstd   <- sd(datos$EV_Horas_Sueno)
+medias
+dstd
+
+diferencia <- unname(medias["FALSE"] - medias["TRUE"])
+diferencia   # cerca de 0.40 horas (24 minutos)
+```
+
+```{r}
+epi.sscomps(treat = unname(medias["TRUE"]), control = unname(medias["FALSE"]),
+            n = NA, power = 0.80, r = 1, design = 1,
+            sigma = dstd, sided.test = 2, conf.level = 0.95)
+```
+
+**Interpretación.** Para detectar una diferencia de unas 0.40 horas de sueño entre ambos grupos, con una desviación estándar de 1.13 horas y 80 % de poder, se necesitan alrededor de 125 estudiantes por grupo.
+
+## Resumen
+
+| Objetivo | Parámetros | Resultado aproximado |
+|---|---|---|
+| Estimar la prevalencia de síntomas semanales | Prevalencia de 33.6 %, error relativo de 20 % | 190 estudiantes |
+| Detectar el OR de la cena tardía frecuente | OR de 2.08, exposición de 26.5 % en controles, poder de 80 % | 130 casos y 130 controles |
+| Poder con 100 casos y 100 controles | Mismos parámetros | 68 % |
+| Poder con 168 casos y 168 controles | Mismos parámetros | 89 % |
+| Comparar horas de sueño según estrés | Diferencia de 0.40 h, desviación estándar de 1.13 h, poder de 80 % | 125 por grupo |
+
+::: {.callout-note}
+Los cálculos parten de una base **simulada**. En un estudio real, la prevalencia, la razón de odds y la desviación estándar deben tomarse de estudios previos en una población similar. Los valores de la tabla son aproximados: la cifra exacta es la que imprime `epiR` al renderizar el informe.
+:::
